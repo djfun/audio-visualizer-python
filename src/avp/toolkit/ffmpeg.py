@@ -14,7 +14,6 @@ import logging
 from ..core import Core
 from .common import checkOutput, pipeWrapper
 
-
 log = logging.getLogger(__name__)
 
 
@@ -54,8 +53,6 @@ class FfmpegVideo:
 
         self.command = [
             Core.FFMPEG_BIN,
-            "-thread_queue_size",
-            "512",
             "-r",
             str(self.frameRate),
             "-stream_loop",
@@ -249,8 +246,6 @@ def createFfmpegCommand(
         Core.FFMPEG_BIN,
         "-loglevel",
         logLevel,
-        "-thread_queue_size",
-        "512",
         "-y",  # overwrite the output file if it already exists.
         # INPUT VIDEO
         "-f",
@@ -305,6 +300,8 @@ def createFfmpegCommand(
             Core.settings.value("outputPreset"),
             "-f",
             container,
+            "-thread_queue_size",
+            "512",
         ]
     )
 

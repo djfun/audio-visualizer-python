@@ -20,8 +20,6 @@ def test_createFfmpegCommand(command, width, height):
         "ffmpeg",
         "-loglevel",
         "info",
-        "-thread_queue_size",
-        "512",
         "-y",
         "-f",
         "rawvideo",
@@ -60,5 +58,7 @@ def test_createFfmpegCommand(command, width, height):
         "medium",
         "-f",
         "mp4",
+        "-thread_queue_size",
+        "512",
         "/tmp",
     ]

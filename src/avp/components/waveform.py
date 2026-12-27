@@ -15,7 +15,6 @@ from ..toolkit.ffmpeg import (
     exampleSound,
 )
 
-
 log = logging.getLogger(__name__)
 
 
@@ -168,8 +167,6 @@ class Component(BaseComponent):
 
         command = [
             self.core.FFMPEG_BIN,
-            "-thread_queue_size",
-            "512",
             "-r",
             str(self.core.settings.value("outputFrameRate")),
             "-ss",

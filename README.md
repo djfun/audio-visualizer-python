@@ -143,9 +143,9 @@ Projects can be created with the GUI then loaded from the commandline for easy a
 ### Dependencies
 
 - Python 3.12 or higher
-- FFmpeg 4.4.1 or higher
+- FFmpeg 7.0 or higher
 - PyQt6 6.10.2
-- Pillow 12.1.0
+- Pillow 13.0.0
 - NumPy 2.4.1
 
 ### Developing a New Component

@@ -10,7 +10,6 @@ from ..toolkit import connectWidget
 from ..toolkit.frame import BlankFrame, scale
 from ..toolkit.ffmpeg import openPipe, closePipe, testAudioStream, FfmpegVideo
 
-
 log = logging.getLogger(__name__)
 
 
@@ -185,8 +184,6 @@ class Component(BaseComponent):
 
         command = [
             self.core.FFMPEG_BIN,
-            "-thread_queue_size",
-            "512",
             "-i",
             self.videoPath,
             "-f",
