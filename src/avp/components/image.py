@@ -207,7 +207,7 @@ class Component(BaseComponent):
             # Respond to audio
             scale = 0
             if dynamicScale is not None:
-                scale = dynamicScale[36 * 4] / 4
+                scale = float(dynamicScale[36 * 4] / 4)
                 shadX += int((scale / 4) * resolutionFactor)
                 shadY += int((scale / 2) * resolutionFactor)
                 shadBlur += (scale / 8) * resolutionFactor
@@ -224,8 +224,8 @@ class Component(BaseComponent):
             frame.paste(
                 image,
                 box=(
-                    self.xPosition - (0 if not self.respondToAudio else int(scale / 2)),
-                    self.yPosition - (0 if not self.respondToAudio else int(scale / 2)),
+                    self.xPosition - (0 if dynamicScale is None else int(scale / 2)),
+                    self.yPosition - (0 if dynamicScale is None else int(scale / 2)),
                 ),
             )
             if self.shadow:
