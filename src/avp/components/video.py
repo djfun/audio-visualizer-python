@@ -1,15 +1,16 @@
-from PIL import Image
+from PIL import Image, ImageOps
 from PyQt6 import QtWidgets
 import os
 import subprocess
 import logging
 
+from ..core import Core
 from ..libcomponent import BaseComponent
+from ..toolkit import connectWidget
 from ..toolkit.frame import BlankFrame, scale
 from ..toolkit.ffmpeg import openPipe, closePipe, testAudioStream, FfmpegVideo
 
-
-log = logging.getLogger("AVP.Components.Video")
+log = logging.getLogger(__name__)
 
 
 class Component(BaseComponent):
@@ -22,6 +23,9 @@ class Component(BaseComponent):
         self.x = 0
         self.y = 0
         self.loopVideo = False
+        self.chunkSize = 4 * self.width * self.height
+        self.previewFrame = {resolution: None for resolution in Core.resolutions}
+        self.changedOptions = True
         super().widget(*args)
         self._image = BlankFrame(self.width, self.height)
         self.page.pushButton_video.clicked.connect(self.pickVideo)
@@ -30,11 +34,11 @@ class Component(BaseComponent):
                 "videoPath": self.page.lineEdit_video,
                 "loopVideo": self.page.checkBox_loop,
                 "useAudio": self.page.checkBox_useAudio,
-                "distort": self.page.checkBox_distort,
                 "scale": self.page.spinBox_scale,
                 "volume": self.page.spinBox_volume,
                 "xPosition": self.page.spinBox_x,
                 "yPosition": self.page.spinBox_y,
+                "seekTime": self.page.spinBox_seekTime,
             },
             presetNames={
                 "videoPath": "video",
@@ -48,6 +52,17 @@ class Component(BaseComponent):
             ],
         )
 
+        # Invalidate cached preview frames when user changes settings
+        for attr in self._trackedWidgets:
+            if attr in ["useAudio", "volume", "loopVideo"]:
+                continue
+            connectWidget(self._trackedWidgets[attr], lambda: self.changed())
+
+    def changed(self):
+        self.changedOptions = True
+        for key in self.previewFrame:
+            self.previewFrame[key] = None
+
     def update(self):
         if self.page.checkBox_useAudio.isChecked():
             self.page.label_volume.setEnabled(True)
@@ -57,19 +72,52 @@ class Component(BaseComponent):
             self.page.spinBox_volume.setEnabled(False)
 
     def previewRender(self):
-        self.updateChunksize()
+        def reusePreviewFrame():
+            log.debug("Video #%s is reusing old preview frame", self.compPos)
+            return self.previewFrame[res]
+
+        self.changedOptions = False
+        res = f"{self.width}x{self.height}"
+        changedSize = self.updateChunksize()
+        if changedSize and not self.changedOptions:
+            if self.previewFrame[res] is not None:
+                return reusePreviewFrame()
+
+        if (
+            not changedSize
+            and not self.changedOptions
+            and self.previewFrame[res] is not None
+        ):
+            return reusePreviewFrame()
+
+        if self.previewFrame[res] is None:
+            for frame_ in self.previewFrame.values():
+                if frame_ is not None:
+                    self.previewFrame[res] = ImageOps.fit(
+                        frame_,
+                        (
+                            self.width,
+                            self.height,
+                        ),
+                        Image.Resampling.LANCZOS,
+                    )
+                    log.debug(
+                        "Video #%s resized an existing preview frame instead of using FFmpeg."
+                    )
+                    return self.previewFrame[res]
+
         frame = self.getPreviewFrame(self.width, self.height)
-        if not frame:
+        if frame is None:
             return BlankFrame(self.width, self.height)
-        else:
-            return frame
+        self.previewFrame[res] = frame
+        return frame
 
     def properties(self):
         props = []
         outputFile = None
-        if hasattr(self.parent, "lineEdit_outputFile"):
+        if hasattr(self.loader, "lineEdit_outputFile"):
             # check only happens in GUI mode
-            outputFile = self.parent.lineEdit_outputFile.text()
+            outputFile = self.loader.lineEdit_outputFile.text()
 
         if not self.videoPath:
             self.lockError("There is no video selected.")
@@ -103,8 +151,8 @@ class Component(BaseComponent):
                 width=self.width,
                 height=self.height,
                 chunkSize=self.chunkSize,
-                frameRate=int(self.settings.value("outputFrameRate")),
-                parent=self.parent,
+                frameRate=int(self.core.settings.value("outputFrameRate")),
+                parent=self.loader,
                 loopVideo=self.loopVideo,
                 component=self,
             )
@@ -118,10 +166,10 @@ class Component(BaseComponent):
         return self.finalizeFrame(self.video.frame(frameNo))
 
     def postFrameRender(self):
-        closePipe(self.video.pipe)
+        self.video.stop()
 
     def pickVideo(self):
-        imgDir = self.settings.value("componentDir", os.path.expanduser("~"))
+        imgDir = self.core.settings.value("componentDir", os.path.expanduser("~"))
         filename, _ = QtWidgets.QFileDialog.getOpenFileName(
             self.page,
             "Choose Video",
@@ -129,7 +177,7 @@ class Component(BaseComponent):
             "Video Files (%s)" % " ".join(self.core.videoFormats),
         )
         if filename:
-            self.settings.setValue("componentDir", os.path.dirname(filename))
+            self.core.settings.setValue("componentDir", os.path.dirname(filename))
             self.mergeUndo = False
             self.page.lineEdit_video.setText(filename)
             self.mergeUndo = True
@@ -140,33 +188,27 @@ class Component(BaseComponent):
 
         command = [
             self.core.FFMPEG_BIN,
-            "-thread_queue_size",
-            "512",
             "-i",
             self.videoPath,
             "-f",
             "image2pipe",
             "-pix_fmt",
             "rgba",
+            "-codec:v",
+            "rawvideo",
+            "-ss",
+            str(self.seekTime),
+            "-frames:v",
+            "1",
+            *self.makeFfmpegFilter(),
+            "-",
         ]
-        command.extend(self.makeFfmpegFilter())
-        command.extend(
-            [
-                "-codec:v",
-                "rawvideo",
-                "-",
-                "-ss",
-                "90",
-                "-frames:v",
-                "1",
-            ]
-        )
 
         if self.core.logEnabled:
             logFilename = os.path.join(
                 self.core.logDir, "preview_%s.log" % str(self.compPos)
             )
-            log.debug("Creating ffmpeg process (log at %s)" % logFilename)
+            log.debug("Creating ffmpeg process (log at %s)", logFilename)
             with open(logFilename, "w") as logf:
                 logf.write(" ".join(command) + "\n\n")
             with open(logFilename, "a") as logf:
@@ -199,11 +241,13 @@ class Component(BaseComponent):
         ]
 
     def updateChunksize(self):
-        if self.scale != 100 and not self.distort:
+        if self.scale != 100:
             width, height = scale(self.scale, self.width, self.height, int)
         else:
             width, height = self.width, self.height
+        oldChunkSize = int(self.chunkSize)
         self.chunkSize = 4 * width * height
+        return self.chunkSize != oldChunkSize
 
     def command(self, arg):
         if "=" in arg:
@@ -231,7 +275,7 @@ class Component(BaseComponent):
 
     def finalizeFrame(self, imageData):
         try:
-            if self.distort:
+            if self.scale == 100:
                 image = Image.frombytes("RGBA", (self.width, self.height), imageData)
             else:
                 image = Image.frombytes(
@@ -242,6 +286,9 @@ class Component(BaseComponent):
             self._image = image
         except ValueError:
             # use last good frame
+            log.debug(
+                "Could not finalize frame from FFmpeg. Chunksize is likely wrong."
+            )
             image = self._image
 
         if self.scale != 100 or self.xPosition != 0 or self.yPosition != 0:
