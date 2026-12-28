@@ -34,11 +34,11 @@ class Component(BaseComponent):
                 "videoPath": self.page.lineEdit_video,
                 "loopVideo": self.page.checkBox_loop,
                 "useAudio": self.page.checkBox_useAudio,
-                "distort": self.page.checkBox_distort,
                 "scale": self.page.spinBox_scale,
                 "volume": self.page.spinBox_volume,
                 "xPosition": self.page.spinBox_x,
                 "yPosition": self.page.spinBox_y,
+                "seekTime": self.page.spinBox_seekTime,
             },
             presetNames={
                 "videoPath": "video",
@@ -51,8 +51,12 @@ class Component(BaseComponent):
                 "yPosition",
             ],
         )
-        for widget in self._trackedWidgets.values():
-            connectWidget(widget, lambda: self.changed())
+
+        # Invalidate cached preview frames when user changes settings
+        for attr in self._trackedWidgets:
+            if attr in ["useAudio", "volume", "loopVideo"]:
+                continue
+            connectWidget(self._trackedWidgets[attr], lambda: self.changed())
 
     def changed(self):
         self.changedOptions = True
@@ -190,19 +194,15 @@ class Component(BaseComponent):
             "image2pipe",
             "-pix_fmt",
             "rgba",
+            "-codec:v",
+            "rawvideo",
+            "-ss",
+            str(self.seekTime),
+            "-frames:v",
+            "1",
+            *self.makeFfmpegFilter(),
+            "-",
         ]
-        command.extend(self.makeFfmpegFilter())
-        command.extend(
-            [
-                "-codec:v",
-                "rawvideo",
-                "-",
-                "-ss",
-                "90",
-                "-frames:v",
-                "1",
-            ]
-        )
 
         if self.core.logEnabled:
             logFilename = os.path.join(
@@ -241,7 +241,7 @@ class Component(BaseComponent):
         ]
 
     def updateChunksize(self):
-        if self.scale != 100 and not self.distort:
+        if self.scale != 100:
             width, height = scale(self.scale, self.width, self.height, int)
         else:
             width, height = self.width, self.height
@@ -275,7 +275,7 @@ class Component(BaseComponent):
 
     def finalizeFrame(self, imageData):
         try:
-            if self.distort:
+            if self.scale == 100:
                 image = Image.frombytes("RGBA", (self.width, self.height), imageData)
             else:
                 image = Image.frombytes(
@@ -286,6 +286,9 @@ class Component(BaseComponent):
             self._image = image
         except ValueError:
             # use last good frame
+            log.debug(
+                "Could not finalize frame from FFmpeg. Chunksize is likely wrong."
+            )
             image = self._image
 
         if self.scale != 100 or self.xPosition != 0 or self.yPosition != 0:

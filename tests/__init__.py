@@ -8,7 +8,6 @@ from avp.gui.mainwindow import MainWindow
 from avp.toolkit.ffmpeg import readAudioFile
 from pytest import fixture
 
-
 PYTEST_XDIST_WORKER_COUNT = os.environ.get("PYTEST_XDIST_WORKER_COUNT", 0)
 
 
@@ -51,7 +50,10 @@ def window(qtbot):
 def getTestDataPath(filename=""):
     """Get path to a file in the ./data directory"""
     tests_dir = os.path.dirname(os.path.abspath(__file__))
-    return os.path.join(tests_dir, "data", filename)
+    path = os.path.join(tests_dir, "data", filename)
+    if not os.path.exists(path):
+        raise FileNotFoundError(path)
+    return path
 
 
 def initCore():
